@@ -1883,7 +1883,12 @@ button.np-gl:hover { color: var(--fg); }
 .card .ck-item > span.ck-box { cursor: text; }
 
 /* the Board's Timeline band */
-.tl-band { margin: 4px 0 14px; padding: 8px 10px 4px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--card, var(--bg)); }
+.tl-band { position: relative; margin: 4px 0 14px; padding: 8px 10px 4px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--card, var(--bg)); }
+/* its bottom edge: drag to make it taller or shorter (a little bar shows where) */
+.tl-band-rs { position: absolute; left: 0; right: 0; bottom: -7px; height: 13px; cursor: row-resize; touch-action: none; z-index: 3; }
+.tl-band-rs::after { content: ""; position: absolute; left: 50%; top: 4px; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--line); box-shadow: 0 0 0 2px var(--card, var(--bg)); transition: background var(--t-fast), width var(--t-fast), margin var(--t-fast); }
+.tl-band-rs:hover::after, .tl-band-rs.on::after { background: var(--accent); width: 56px; margin-left: -28px; }
+.tl-band-rs.all::after { width: 100px; margin-left: -50px; }
 .tl-band-h { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 0 2px 6px; font-size: var(--fs-s); }
 .tl-band-h > .ic { width: 16px; height: 16px; }
 .tl-band-h .spacer { flex: 1; }

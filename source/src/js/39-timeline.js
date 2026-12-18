@@ -576,7 +576,9 @@ function timelineExport(B, f) {
    a list, tag or smart-list column's to-dos with deadlines. Things on the same days get lines
    of their own in the row, so none hides another; ▸ folds a row to one line. Same span,
    paging, Due row, dragging, menus and adding as the Timeline. Each Board remembers whether
-   it shows one (the Timeline button). */
+   it shows one (the Timeline button), and how tall it is: drag its bottom edge, like a column's
+   (past the last row shows everything, however much there is; double-click for everything, and again
+   for the usual). */
 function toggleBoardTimeline() { const b = curBoard(); b.tl = !b.tl; saveBoard(); render(); }
 function boardTimelineRows(r) {
   tlStarts = tlInnerStarts();
@@ -704,9 +706,69 @@ function boardTimelineHTML() {
     return `<div class="tl-row tl-proj tl-laned"${attrs}>${head}<div class="tl-track tl-lanes" style="--lanes:${lanes.n}">${lanes.html}</div></div>`;
   }).join('');
   const zoomSeg = tlZoomSegHTML(), nav = tlNavHTML();
+  // its height: the usual (up to 420px or half the window), one you dragged it to, or 'all'
+  const tb = curBoard(), th = tb && tb.tlH, wrapH = th === 'all' ? ' style="max-height:none"' : +th ? ` style="max-height:${Math.round(+th)}px"` : '';
+  const grab = body ? `<div class="tl-band-rs" data-tlbandrs aria-hidden="true" title="Drag to change the height (past the last row shows everything). Double-click to show everything, and again for the usual height."></div>` : '';
   return `<section class="tl-band" aria-label="Timeline for this Board"><div class="tl-band-h"><span class="ic" style="color:var(--c-timeline)">${I.timeline}</span><b>Timeline</b><span class="spacer"></span><div class="tl-band-ctl">${zoomSeg}${nav}</div><button class="ib tl-band-x" data-action="board-tl" aria-label="Hide the Timeline" title="Hide the Timeline">${ic('chevU')}</button></div>`
     + `${tlSpanHTML(r, true)}<div class="tl-live">`
-    + (body ? `<div class="tl-wrap" data-hscroll="board-tl" data-vscroll="board-tl"><div class="tl z-${ui.tl.zoom}${L.stack ? ' stack' : ''}" style="--dw:${L.dw}px;--lw:${L.lw}px;--days:${r.days};--vw:${Math.round(L.vw)}px">${tlHeadHTML(months, scale, tlBusyHTML(rows.flatMap((row) => (row.main ? [row.main] : []).concat(row.kids)), r, L))}<div class="tl-body"><div class="tl-bg" aria-hidden="true">${bg}</div>${body}</div></div></div>`
+    + (body ? `<div class="tl-wrap" data-hscroll="board-tl" data-vscroll="board-tl"${wrapH}><div class="tl z-${ui.tl.zoom}${L.stack ? ' stack' : ''}" style="--dw:${L.dw}px;--lw:${L.lw}px;--days:${r.days};--vw:${Math.round(L.vw)}px">${tlHeadHTML(months, scale, tlBusyHTML(rows.flatMap((row) => (row.main ? [row.main] : []).concat(row.kids)), r, L))}<div class="tl-body"><div class="tl-bg" aria-hidden="true">${bg}</div>${body}</div></div></div>`
       : `<p class="tl-band-empty">Nothing on this Board has a deadline between ${esc(fmtDate(r.from, { weekday: false }))} and ${esc(fmtDate(r.to, { weekday: false }))}.</p>`)
-    + `</div></section>`;
+    + `</div>${grab}</section>`;
 }
+/* dragging the Board's Timeline taller or shorter by its bottom edge. Near the bottom of the
+   window the page scrolls along, so it can grow past what's on screen; past its last row it
+   shows everything. Double-click: everything, and again for the usual height */
+const TL_BAND_MIN = 110; // the dates and a row
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest && e.target.closest('#content [data-tlbandrs]');
+  if (!h || e.button !== 0) return;
+  const band = h.closest('.tl-band'), wrap = band && $('.tl-wrap', band); if (!wrap) return;
+  e.preventDefault(); e.stopPropagation();
+  // all of it: the rows, plus a sideways scrollbar if there is one
+  const y0 = e.clientY, h0 = wrap.getBoundingClientRect().height, full = wrap.scrollHeight + (wrap.offsetHeight - wrap.clientHeight);
+  const main = $('#main');
+  // grown: how far it scrolled the page along (not the page settling back as the strip shrinks)
+  let moved = false, val = null, tip = null, lastY = y0, lastX = e.clientX, raf = 0, grown = 0;
+  try { h.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  document.body.classList.add('col-resizing', 'rs-y'); h.classList.add('on');
+  const apply = () => {
+    const nh = Math.max(TL_BAND_MIN, h0 + lastY - y0 + grown);
+    if (nh >= full - 1) { wrap.style.maxHeight = 'none'; val = 'all'; } else { wrap.style.maxHeight = Math.round(nh) + 'px'; val = Math.round(nh); }
+    h.classList.toggle('all', val === 'all');
+    if (val === 'all' && !tip) { tip = document.createElement('div'); tip.className = 'tl-tip'; tip.textContent = 'Shows everything'; document.body.append(tip); }
+    if (tip) { tip.style.display = val === 'all' ? '' : 'none'; Object.assign(tip.style, { left: lastX + 14 + 'px', top: lastY - 34 + 'px' }); }
+  };
+  // near the window's bottom edge: scroll the page and keep growing
+  const tick = () => {
+    raf = 0; if (!main || !moved) return;
+    const edge = main.getBoundingClientRect().bottom - 36;
+    if (lastY <= edge) return;
+    const before = main.scrollTop;
+    main.scrollTop += Math.min(28, Math.ceil((lastY - edge) / 2));
+    if (main.scrollTop !== before) { grown += main.scrollTop - before; apply(); }
+    raf = requestAnimationFrame(tick);
+  };
+  const move = (ev) => {
+    lastY = ev.clientY; lastX = ev.clientX;
+    if (!moved && Math.abs(lastY - y0) < 3) return;
+    moved = true; apply();
+    if (!raf) raf = requestAnimationFrame(tick);
+  };
+  const up = (ev) => {
+    h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+    if (raf) cancelAnimationFrame(raf); raf = 0;
+    document.body.classList.remove('col-resizing', 'rs-y'); h.classList.remove('on', 'all'); if (tip) tip.remove();
+    if (!moved) return;
+    if (ev.type === 'pointerup' && val != null) { curBoard().tlH = val; saveBoard(); }
+    render();
+  };
+  h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+}, true);
+document.addEventListener('dblclick', (e) => {
+  const h = e.target.closest && e.target.closest('#content [data-tlbandrs]');
+  if (!h) return;
+  e.preventDefault();
+  const b = curBoard(); if (!b) return;
+  if (b.tlH === 'all') delete b.tlH; else b.tlH = 'all';
+  saveBoard(); render();
+});
