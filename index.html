@@ -659,6 +659,14 @@ kbd { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--lin
 .pk-tab:not(.on):hover { background: color-mix(in srgb, var(--raise) 55%, transparent); }
 .pk-tab.on { background: var(--raise); color: var(--fg); box-shadow: var(--shadow-1); }
 .pk-note { padding: 2px 10px 4px; font-size: var(--fs-xs); color: var(--muted); }
+.pk-note.warn { color: var(--red); }
+.pk-row { display: flex; gap: 6px; margin-top: 6px; }
+.pk-row .pk-clear { margin-top: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-next { display: flex !important; align-items: center; justify-content: center; gap: 2px; color: var(--accent); }
+.pk-next .ic { width: 14px; height: 14px; }
+.pk-clear:disabled { opacity: .45; cursor: default; }
+.pk-opt.same .ic { color: var(--red); }
+.pk-opt-d { margin-left: auto; color: var(--muted); font-size: var(--fs-s); }
 
 .menu-i { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 10px 5px 9px; border-radius: var(--r-s); text-align: left; }
 .menu-i:hover, .menu-i.kbd { background: var(--hover); }
@@ -2021,7 +2029,7 @@ button.np-gl:hover { color: var(--fg); }
 'use strict';
 const SECTIS_WEB = true;
 /* ===================== Utilities, dates, icons ===================== */
-const APP_VERSION = '1.60.0';
+const APP_VERSION = '1.61.0';
 const STORE_KEY = 'sectis.data.v1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -4309,9 +4317,9 @@ function calHTML(y, m, selected, allowPast, maxDate = null, o = {}) {
 }
 
 /* ---- When picker ----
-   (Deadline… and Start Date… open the dates picker below: openWhen(ids, anchor, 'deadline' | 'start').) */
+   (Deadline… and Start Date… open the dates picker below, on its Starts tab: openWhen(ids, anchor, 'deadline').) */
 function openWhen(ids, anchor, mode = 'when') {
-  if (mode !== 'when') return openDates(ids, anchor, mode);
+  if (mode !== 'when') return openDates(ids, anchor); // a start date first, then the deadline
   ids = ids.filter((id) => itemById(id));
   if (!ids.length) return;
   const items = itemsFor(ids);
@@ -4369,17 +4377,23 @@ function openWhen(ids, anchor, mode = 'when') {
   return L;
 }
 
-/* ---- Dates picker: a start date and a deadline ----
-   Deadline… (D) opens it on the Deadline tab, Start Date… on the Starts tab. The start date is the
+/* ---- Dates picker: a start date, then a deadline ----
+   Deadline… (D), Start Date… and dropping to-dos on Deadlines or the Timeline all open it on the
+   Starts tab: when can it start? Then the Deadline tab: when is it due? The start date is the
    When date: a to-do waits in Upcoming until then, and a project's to-dos and sub-projects without
-   a date of their own start then too (43-follow.js). So a deadline no longer has to mean "starting
-   today": pick when it can start and the Timeline's bar begins there.
-   - Picking a start moves on to the Deadline tab, so both are set in one go (start first, then
-     the deadline); picking a deadline closes it. Clear on either tab clears only that one.
-   - The calendar shades the days between the two and rings the other one. A start can't come
-     after the deadline, and a deadline can't come before the start: those days are greyed out.
+   a date of their own start then too (43-follow.js). So a deadline no longer has to mean
+   "starting today": the Timeline's bar begins on the start.
+   - Starts: pick a day (or type one) and it moves on to the Deadline tab. Skip (no start yet) or
+     Next (keep the one it has) moves on without changing it, as does Return with nothing typed.
+     Clear Start Date (or Same as …, for one in a project with a When) clears it and moves on.
+   - Deadline: pick a day and it closes. Same Day as Start makes it due the day it starts (each
+     its own start, for several); typing "same" does too. Return with nothing typed keeps the
+     deadline it has. Clear Deadline takes it off.
+   - The calendar shades the days between the two, previews the span on hover, and rings the
+     other one. A deadline can't come before the start (those days are greyed out); a start can
+     be after the old deadline, since a new deadline comes next (the Deadline tab says so).
    - Repeating to-dos (templates) only have the Deadline tab: their When is the repeat schedule. */
-function openDates(ids, anchor, tab = 'deadline') {
+function openDates(ids, anchor, tab = 'start') {
   ids = ids.filter((id) => itemById(id));
   if (!ids.length) return;
   const items = () => itemsFor(ids);
@@ -4391,31 +4405,37 @@ function openDates(ids, anchor, tab = 'deadline') {
   const startOf = (x) => (x.start === 'someday' ? 'someday' : x.start === 'anytime' && x.when ? x.when : null);
   const stV = () => same(startOf), dlV = () => same((x) => x.deadline || null);
   const dateOnly = (v) => (v && v !== 'someday' ? v : null);
-  // the bounds: a start no later than the earliest deadline, a deadline no earlier than the latest start
-  // (a deadline that's already passed leaves the start free: every day would be greyed out)
-  const maxStart = () => { const d = items().map((x) => x.deadline).filter(Boolean).sort()[0] || null; return d && d >= T() ? d : null; };
+  // a deadline no earlier than the latest start
   const minDeadline = () => items().map((x) => dateOnly(startOf(x))).filter(Boolean).sort().pop() || null;
+  const allStart = () => canStart && items().every((x) => dateOnly(startOf(x)));
+  const dueEarly = () => items().filter((x) => x.deadline && dateOnly(startOf(x)) && x.deadline < startOf(x));
   const fmtShort = (d) => (d === T() ? 'Today' : fmtDate(d, { weekday: false }));
   const valText = (v) => (v === undefined ? 'Mixed' : v === 'someday' ? 'Someday' : v ? fmtShort(v) : '');
+  const following = () => { const xs = items(); return xs.every((x) => whenParent(x)) ? whenParent(xs[0]) : null; };
   let cy, cm;
   const aim = () => {
-    const v = tab === 'start' ? dateOnly(stV()) : dlV() || dateOnly(stV());
+    const dl = dlV(), lo = minDeadline();
+    const v = tab === 'start' ? dateOnly(stV()) : (dl && !(lo && dl < lo) ? dl : null) || dateOnly(stV());
     const d = pd(v || T()); cy = d.getFullYear(); cm = d.getMonth();
   };
   aim();
   const cal = (pick) => {
     const s = dateOnly(stV()), dl = dlV() || null;
     if (tab === 'start') {
-      const sel = pick || s, mx = maxStart();
-      return calHTML(cy, cm, sel, false, mx, { range: sel && dl && sel < dl ? { a: sel, b: dl } : null, mark: dl, markLabel: 'Deadline' });
+      const sel = pick || s;
+      return calHTML(cy, cm, sel, false, null, { range: sel && dl && sel < dl ? { a: sel, b: dl } : null, mark: dl, markLabel: 'Deadline' });
     }
     const sel = pick || dl;
     return calHTML(cy, cm, sel, true, null, { minDate: minDeadline(), range: s && sel && s < sel ? { a: s, b: sel } : null, mark: s, markLabel: 'Starts' });
   };
   const note = () => {
-    if (tab !== 'start') return '';
-    const xs = items(), x0 = xs[0];
-    const from = xs.every((x) => whenParent(x)) ? whenParent(x0) : null;
+    const xs = items();
+    if (tab === 'deadline') {
+      const early = dueEarly();
+      if (!early.length) return '';
+      return xs.length === 1 ? `Its deadline (${esc(fmtShort(early[0].deadline))}) is before it starts. Pick a new one.` : `${early.length === xs.length ? 'Their deadlines are' : 'Some deadlines are'} before they start. Pick a new one.`;
+    }
+    const from = following();
     if (from) return `Same as ${esc(tlShort(pTitle(from), 30))}: it moves when the project’s does.`;
     if (xs.every((x) => x.type === 'project')) return 'Its to-dos and sub-projects without a date of their own start then too.';
     return 'It waits in Upcoming until then.';
@@ -4427,28 +4447,45 @@ function openDates(ids, anchor, tab = 'deadline') {
     return home ? `Same as ${tlShort(pTitle(home), 30)}` : homes.every((h) => h && h.start === 'anytime' && h.when) ? 'Same as Their Projects' : 'Clear Start Date';
   };
   const tabHTML = (k, label, icon, v) => `<button class="pk-tab${tab === k ? ' on' : ''}" data-pk-tab="${k}" aria-pressed="${tab === k}">${ic(icon)}<span class="pk-tab-t"><span class="pk-tab-l">${label}</span><span class="pk-tab-v${v ? '' : ' none'}">${esc(v || 'None')}</span></span></button>`;
+  const sameHTML = () => {
+    if (tab !== 'deadline' || !allStart()) return '';
+    const s = dateOnly(stV());
+    return `<button class="pk-opt same${s && dlV() === s ? ' on' : ''}" data-pk="same">${ic('flag')}${s ? 'Same Day as Start' : 'Same Day as Each Starts'}${s ? `<span class="pk-opt-d">${esc(fmtShort(s))}</span>` : ''}</button>`;
+  };
+  const footHTML = () => {
+    if (tab === 'deadline') return `<button class="pk-clear" data-pk="clear"${dlV() === null ? ' disabled' : ''}>Clear Deadline</button>`;
+    const v = stV(), clear = v !== null && !following();
+    return `<div class="pk-row">${clear ? `<button class="pk-clear" data-pk="clear">${esc(clearLabel())}</button>` : ''}<button class="pk-clear pk-next" data-pk="next">${v === null ? 'Skip' : 'Next'}${ic('chevR')}</button></div>`;
+  };
   const build = () => `${canStart ? `<div class="pk-tabs" role="group" aria-label="Dates">${tabHTML('start', 'Starts', 'calendar', valText(stV()))}${tabHTML('deadline', 'Deadline', 'flag', valText(dlV()))}</div>` : '<div class="pk-h">Deadline</div>'}
-    <input class="pk-in" id="pk-in" placeholder="${tab === 'start' ? 'tomorrow, jan 5, in 2 weeks…' : 'fri, next month, 11/30…'}" autocomplete="off" aria-label="Type ${tab === 'start' ? 'a start date' : 'a deadline'}">
+    <input class="pk-in" id="pk-in" placeholder="${tab === 'start' ? 'tomorrow, jan 5, in 2 weeks…' : canStart ? 'fri, next month, same…' : 'fri, next month, 11/30…'}" autocomplete="off" aria-label="Type ${tab === 'start' ? 'a start date' : 'a deadline'}">
     <div class="pk-hint" id="pk-hint"></div>
+    ${sameHTML()}
     <div class="cal" id="cal">${cal()}</div>
-    ${tab === 'start' ? `<div class="pk-note">${note()}</div>` : ''}
-    <button class="pk-clear" data-pk="clear">${esc(clearLabel())}</button>`;
+    ${note() ? `<div class="pk-note${tab === 'deadline' ? ' warn' : ''}">${note()}</div>` : ''}
+    ${footHTML()}`;
   let L = null;
   const redraw = () => { L.el.innerHTML = build(); const inp = $('#pk-in', L.el); if (inp && !isCoarse()) inp.focus({ preventScroll: true }); };
   const go = (k) => { tab = k; aim(); redraw(); };
   /* a start: { date }, 'today', 'evening', 'someday' or 'clear'. Then on to the deadline */
-  const setStart = (choice) => { applyWhen(ids, choice); if (L.el.isConnected) go('deadline'); };
+  // (no "Moved to…" toast: the Starts tab shows the new date, and a toast would cover the picker on iPhone; ⌘Z undoes it)
+  const setStart = (choice) => { commit('Start Date', () => items().forEach((x) => scheduleItems(x, choice))); if (L.el.isConnected) go('deadline'); };
   const setDeadline = (date) => { closeLayer(L); applyDeadline(ids, date); };
+  // each due the day it starts
+  const setSame = () => {
+    closeLayer(L);
+    commit('Deadline', () => items().forEach((x) => { const s = dateOnly(startOf(x)); if (s) { x.deadline = s; touch(x); } }));
+  };
+  const isSame = (raw) => /^(same|same day|start|same as start)$/.test(String(raw || '').trim().toLowerCase());
   // what typing gives: { date } for a day, or a word; null when it isn't one, with why
   const read = (raw) => {
+    if (tab === 'deadline' && isSame(raw)) return allStart() ? { same: true, why: `→ Same day as it starts${dateOnly(stV()) ? ` (${fmtShort(stV())})` : ''}` } : { why: 'It has no start date yet' };
     const p = parseDateText(raw); if (!p) return { why: 'Keep typing — try “fri” or “oct 24”' };
     const date = p.date || (p.special === 'today' || p.special === 'evening' ? T() : null);
     if (tab === 'deadline') {
       if (!date) return { why: 'A deadline needs a day' };
       const lo = minDeadline(); if (lo && date < lo) return { why: `That’s before it starts (${fmtShort(lo)})` };
-      return { p, date };
     }
-    const hi = maxStart(); if (date && hi && date > hi) return { why: `That’s after the deadline (${fmtShort(hi)})` };
     return { p, date };
   };
   L = openLayer({ html: build(), anchor, cls: 'picker dates', onMount: (el) => {
@@ -4456,12 +4493,15 @@ function openDates(ids, anchor, tab = 'deadline') {
       if (e.target.id !== 'pk-in') return;
       const inp = e.target, hint = $('#pk-hint', el), r = read(inp.value);
       hint.textContent = inp.value.trim() ? (r.p ? '→ ' + describeParsed(r.p) : r.why) : '';
-      hint.classList.toggle('bad', !r.p);
+      hint.classList.toggle('bad', !r.p && !r.same);
       if (r.p && r.date) { const d = pd(r.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = cal(r.date); }
     });
     el.addEventListener('keydown', (e) => {
       if (e.target.id !== 'pk-in' || e.key !== 'Enter') return; e.preventDefault();
-      const r = read(e.target.value); if (!r.p) return;
+      if (!e.target.value.trim()) { if (tab === 'start' && canStart) go('deadline'); else closeLayer(L); return; } // nothing typed: keep it and move on
+      const r = read(e.target.value);
+      if (r.same) return setSame();
+      if (!r.p) return;
       if (tab === 'deadline') return setDeadline(r.date);
       const sp = r.p.special;
       setStart(sp === 'anytime' ? 'clear' : r.p.date ? { date: r.p.date } : sp);
@@ -4472,7 +4512,11 @@ function openDates(ids, anchor, tab = 'deadline') {
       if (c) { cm += +c.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = cal(); return; }
       const d = e.target.closest('[data-date]');
       if (d && !d.disabled) { if (tab === 'start') setStart({ date: d.dataset.date }); else setDeadline(d.dataset.date); return; }
-      if (e.target.closest('[data-pk="clear"]')) { if (tab === 'start') setStart('clear'); else setDeadline(null); }
+      const b = e.target.closest('[data-pk]'); if (!b || b.disabled) return;
+      const k = b.dataset.pk;
+      if (k === 'next') go('deadline');
+      else if (k === 'same') setSame();
+      else if (k === 'clear') { if (tab === 'start') setStart('clear'); else setDeadline(null); }
     });
     // hovering a day previews the span it would make with the other date
     el.addEventListener('pointerover', (e) => {
