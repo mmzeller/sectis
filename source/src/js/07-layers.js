@@ -96,60 +96,66 @@ function listKeys(el, sel, input) {
   return { reset: () => { k = -1; mark(); }, first: () => { k = 0; mark(); } };
 }
 
-/* ---- calendar ---- */
-function calHTML(y, m, selected, allowPast, maxDate = null) {
-  const ws = S.settings.weekStart || 0, T = T0();
+/* ---- calendar ----
+   o.minDate: days before it can't be picked (like maxDate after it). o.range ({ a, b }) shades
+   the days from a to b; o.mark rings one more day (named o.markLabel), like the deadline while
+   you pick a start. */
+function calHTML(y, m, selected, allowPast, maxDate = null, o = {}) {
+  const ws = S.settings.weekStart || 0, T = T0(), lo = o.minDate || null, rg = o.range || null;
   const first = new Date(y, m, 1).getDay(), offset = (first - ws + 7) % 7, n = daysInMonth(y, m);
   let cells = '';
   for (let i = 0; i < 7; i++) cells += `<span class="wd">${WD[(i + ws) % 7].slice(0, 2)}</span>`;
   for (let i = 0; i < offset; i++) cells += '<span></span>';
   for (let d = 1; d <= n; d++) {
     const s = dateFromParts(y, m, d);
-    const cls = ['cal-d'];
-    if (s === T) cls.push('today'); if (s === selected) cls.push('sel'); if ((!allowPast && s < T) || (maxDate && s > maxDate)) cls.push('past');
-    cells += `<button class="${cls.join(' ')}" data-date="${s}"${maxDate && s > maxDate ? ' disabled' : ''} aria-label="${fmtDate(s)}">${s === T ? '★' : d}</button>`;
+    const cls = ['cal-d'], off = (maxDate && s > maxDate) || (lo && s < lo);
+    if (s === T) cls.push('today'); if (s === selected) cls.push('sel'); if ((!allowPast && s < T) || off) cls.push('past');
+    if (rg && s > rg.a && s < rg.b) cls.push('rg');
+    const marked = o.mark && s === o.mark && s !== selected;
+    if (marked) cls.push('mark');
+    cells += `<button class="${cls.join(' ')}" data-date="${s}"${off ? ' disabled' : ''} aria-label="${fmtDate(s)}${marked && o.markLabel ? ', ' + o.markLabel : ''}"${marked && o.markLabel ? ` title="${esc(o.markLabel)}"` : ''}>${s === T ? '★' : d}</button>`;
   }
   return `<div class="cal-h"><button class="ib" data-cal="-1" aria-label="Previous month">${ic('chevL')}</button><span>${MONTHS[m]} ${y}</span><button class="ib" data-cal="1" aria-label="Next month">${ic('chevR')}</button></div><div class="cal-g">${cells}</div>`;
 }
 
-/* ---- When / Deadline picker ---- */
+/* ---- When picker ----
+   (Deadline… and Start Date… open the dates picker below: openWhen(ids, anchor, 'deadline' | 'start').) */
 function openWhen(ids, anchor, mode = 'when') {
+  if (mode !== 'when') return openDates(ids, anchor, mode);
   ids = ids.filter((id) => itemById(id));
   if (!ids.length) return;
   const items = itemsFor(ids);
   const x0 = items[0];
-  if (mode === 'when' && x0.isTemplate) { openRepeat(x0.id, anchor); return; }
-  const sel = mode === 'when' ? x0.when : x0.deadline;
+  if (x0.isTemplate) { openRepeat(x0.id, anchor); return; }
+  const sel = x0.when;
   let view = pd(sel || T0()); let cy = view.getFullYear(), cm = view.getMonth();
   let pendingRem = x0.reminder || null, remOpen = !!x0.reminder;
   const hasDate = () => items.some((x) => x.when);
   // in a project with a When, clearing one puts it back to the project's date (43-follow.js)
-  const homes = mode === 'when' ? [...new Set(items.map(whenHome))] : [null];
+  const homes = [...new Set(items.map(whenHome))];
   const home = homes.length === 1 && homes[0] && homes[0].start === 'anytime' && homes[0].when ? homes[0] : null;
-  const allHomesDated = mode === 'when' && homes.every((h) => h && h.start === 'anytime' && h.when);
-  const from = mode === 'when' && items.every((x) => whenParent(x)) ? whenParent(x0) : null;
+  const allHomesDated = homes.every((h) => h && h.start === 'anytime' && h.when);
+  const from = items.every((x) => whenParent(x)) ? whenParent(x0) : null;
   const clearLabel = home ? `Same as ${tlShort(pTitle(home), 30)}` : allHomesDated ? 'Same as Their Projects' : 'Clear';
+  // its deadline is ringed on the calendar, for reference
+  const dl = items.map((x) => x.deadline).filter(Boolean).sort()[0] || null;
   const remHTML = () => remOpen ? `<div class="pk-rem">${ic('bell')}<input type="time" id="pk-time" value="${pendingRem || '09:00'}" aria-label="Reminder time"><button class="ib" data-pk="rem-clear" aria-label="Remove reminder">${ic('x')}</button></div>` : `<button class="pk-opt" data-pk="rem-add">${ic('bell')}Add Reminder</button>`;
-  const build = () => `<div class="pk-h">${mode === 'when' ? 'When' : 'Deadline'}${from && items.length === 1 ? `<span class="pk-from"> · same as ${esc(tlShort(pTitle(from), 30))}</span>` : ''}</div>
-    <input class="pk-in" id="pk-in" placeholder="${mode === 'when' ? 'tomorrow, fri, oct 24, in 2 weeks…' : 'fri, next month, 11/30…'}" autocomplete="off" aria-label="Type a date">
+  const cal = (s = sel) => calHTML(cy, cm, s, false, null, dl ? { mark: dl, markLabel: 'Deadline' } : {});
+  const build = () => `<div class="pk-h">When${from && items.length === 1 ? `<span class="pk-from"> · same as ${esc(tlShort(pTitle(from), 30))}</span>` : ''}</div>
+    <input class="pk-in" id="pk-in" placeholder="tomorrow, fri, oct 24, in 2 weeks…" autocomplete="off" aria-label="Type a date">
     <div class="pk-hint" id="pk-hint"></div>
-    ${mode === 'when' ? `<button class="pk-opt today${x0.when && x0.when <= T0() && !x0.evening ? ' on' : ''}" data-pk="today">${ic('star')}Today</button><button class="pk-opt evening${isEveningItem(x0) ? ' on' : ''}" data-pk="evening">${ic('moon')}This Evening</button>` : ''}
-    <div class="cal" id="cal">${calHTML(cy, cm, sel, mode === 'deadline')}</div>
-    ${mode === 'when' ? `<button class="pk-opt someday${x0.start === 'someday' ? ' on' : ''}" data-pk="someday">${ic('box')}Someday</button><div id="pk-remwrap">${remHTML()}</div>` : ''}
+    <button class="pk-opt today${x0.when && x0.when <= T0() && !x0.evening ? ' on' : ''}" data-pk="today">${ic('star')}Today</button><button class="pk-opt evening${isEveningItem(x0) ? ' on' : ''}" data-pk="evening">${ic('moon')}This Evening</button>
+    <div class="cal" id="cal">${cal()}</div>
+    <button class="pk-opt someday${x0.start === 'someday' ? ' on' : ''}" data-pk="someday">${ic('box')}Someday</button><div id="pk-remwrap">${remHTML()}</div>
     <button class="pk-clear${from ? ' on' : ''}" data-pk="clear"${home || allHomesDated ? ' title="Start when its project does, and move when the project’s date moves"' : ''}>${esc(clearLabel)}</button>`;
   const L = openLayer({ html: build(), anchor, cls: 'picker', onMount: (el) => {
     const inp = $('#pk-in', el), hint = $('#pk-hint', el);
-    const apply = (choice) => {
-      closeLayer(L);
-      if (mode === 'deadline') { applyDeadline(ids, choice && choice.date ? choice.date : choice === 'today' || choice === 'evening' ? T0() : null); return; }
-      applyWhen(ids, choice, remOpen ? (pendingRem || '09:00') : null);
-    };
+    const apply = (choice) => { closeLayer(L); applyWhen(ids, choice, remOpen ? (pendingRem || '09:00') : null); };
     inp.addEventListener('input', () => {
       const p = parseDateText(inp.value);
-      const ok = p && (mode === 'when' || p.date || p.special === 'today');
-      hint.textContent = inp.value.trim() ? (ok ? '→ ' + describeParsed(p) : 'Keep typing — try “fri” or “oct 24”') : '';
-      hint.classList.toggle('bad', !ok);
-      if (ok && p.date) { const d = pd(p.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = calHTML(cy, cm, p.date, mode === 'deadline'); }
+      hint.textContent = inp.value.trim() ? (p ? '→ ' + describeParsed(p) : 'Keep typing — try “fri” or “oct 24”') : '';
+      hint.classList.toggle('bad', !p);
+      if (p && p.date) { const d = pd(p.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = cal(p.date); }
     });
     inp.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return; e.preventDefault();
@@ -158,18 +164,134 @@ function openWhen(ids, anchor, mode = 'when') {
       apply(p.date ? { date: p.date } : p.special);
     });
     el.addEventListener('click', (e) => {
-      const cal = e.target.closest('[data-cal]');
-      if (cal) { cm += +cal.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = calHTML(cy, cm, sel, mode === 'deadline'); return; }
+      const c = e.target.closest('[data-cal]');
+      if (c) { cm += +c.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = cal(); return; }
       const d = e.target.closest('[data-date]'); if (d) { apply({ date: d.dataset.date }); return; }
       const b = e.target.closest('[data-pk]'); if (!b) return;
       const k = b.dataset.pk;
       if (k === 'rem-add') { remOpen = true; pendingRem = pendingRem || '09:00'; $('#pk-remwrap', el).innerHTML = remHTML(); if (hasDate()) applyReminder(ids, pendingRem); const ti = $('#pk-time', el); if (ti && !isCoarse()) ti.focus(); return; }
       if (k === 'rem-clear') { remOpen = false; pendingRem = null; $('#pk-remwrap', el).innerHTML = remHTML(); if (hasDate()) applyReminder(ids, null); return; }
-      if (k === 'clear') { apply(mode === 'when' ? 'clear' : null); return; }
       apply(k);
     });
     el.addEventListener('change', (e) => { if (e.target.id === 'pk-time') { pendingRem = e.target.value || null; if (hasDate()) applyReminder(ids, pendingRem); } });
     if (!isCoarse()) inp.focus({ preventScroll: true });
+  } });
+  return L;
+}
+
+/* ---- Dates picker: a start date and a deadline ----
+   Deadline… (D) opens it on the Deadline tab, Start Date… on the Starts tab. The start date is the
+   When date: a to-do waits in Upcoming until then, and a project's to-dos and sub-projects without
+   a date of their own start then too (43-follow.js). So a deadline no longer has to mean "starting
+   today": pick when it can start and the Timeline's bar begins there.
+   - Picking a start moves on to the Deadline tab, so both are set in one go (start first, then
+     the deadline); picking a deadline closes it. Clear on either tab clears only that one.
+   - The calendar shades the days between the two and rings the other one. A start can't come
+     after the deadline, and a deadline can't come before the start: those days are greyed out.
+   - Repeating to-dos (templates) only have the Deadline tab: their When is the repeat schedule. */
+function openDates(ids, anchor, tab = 'deadline') {
+  ids = ids.filter((id) => itemById(id));
+  if (!ids.length) return;
+  const items = () => itemsFor(ids);
+  const canStart = items().every((x) => !x.isTemplate);
+  if (!canStart) tab = 'deadline';
+  const T = () => T0();
+  // one value for all of them, or undefined when they differ
+  const same = (f) => { const v = items().map(f); return v.every((y) => y === v[0]) ? v[0] : undefined; };
+  const startOf = (x) => (x.start === 'someday' ? 'someday' : x.start === 'anytime' && x.when ? x.when : null);
+  const stV = () => same(startOf), dlV = () => same((x) => x.deadline || null);
+  const dateOnly = (v) => (v && v !== 'someday' ? v : null);
+  // the bounds: a start no later than the earliest deadline, a deadline no earlier than the latest start
+  // (a deadline that's already passed leaves the start free: every day would be greyed out)
+  const maxStart = () => { const d = items().map((x) => x.deadline).filter(Boolean).sort()[0] || null; return d && d >= T() ? d : null; };
+  const minDeadline = () => items().map((x) => dateOnly(startOf(x))).filter(Boolean).sort().pop() || null;
+  const fmtShort = (d) => (d === T() ? 'Today' : fmtDate(d, { weekday: false }));
+  const valText = (v) => (v === undefined ? 'Mixed' : v === 'someday' ? 'Someday' : v ? fmtShort(v) : '');
+  let cy, cm;
+  const aim = () => {
+    const v = tab === 'start' ? dateOnly(stV()) : dlV() || dateOnly(stV());
+    const d = pd(v || T()); cy = d.getFullYear(); cm = d.getMonth();
+  };
+  aim();
+  const cal = (pick) => {
+    const s = dateOnly(stV()), dl = dlV() || null;
+    if (tab === 'start') {
+      const sel = pick || s, mx = maxStart();
+      return calHTML(cy, cm, sel, false, mx, { range: sel && dl && sel < dl ? { a: sel, b: dl } : null, mark: dl, markLabel: 'Deadline' });
+    }
+    const sel = pick || dl;
+    return calHTML(cy, cm, sel, true, null, { minDate: minDeadline(), range: s && sel && s < sel ? { a: s, b: sel } : null, mark: s, markLabel: 'Starts' });
+  };
+  const note = () => {
+    if (tab !== 'start') return '';
+    const xs = items(), x0 = xs[0];
+    const from = xs.every((x) => whenParent(x)) ? whenParent(x0) : null;
+    if (from) return `Same as ${esc(tlShort(pTitle(from), 30))}: it moves when the project’s does.`;
+    if (xs.every((x) => x.type === 'project')) return 'Its to-dos and sub-projects without a date of their own start then too.';
+    return 'It waits in Upcoming until then.';
+  };
+  const clearLabel = () => {
+    if (tab === 'deadline') return 'Clear Deadline';
+    const homes = [...new Set(items().map(whenHome))];
+    const home = homes.length === 1 && homes[0] && homes[0].start === 'anytime' && homes[0].when ? homes[0] : null;
+    return home ? `Same as ${tlShort(pTitle(home), 30)}` : homes.every((h) => h && h.start === 'anytime' && h.when) ? 'Same as Their Projects' : 'Clear Start Date';
+  };
+  const tabHTML = (k, label, icon, v) => `<button class="pk-tab${tab === k ? ' on' : ''}" data-pk-tab="${k}" aria-pressed="${tab === k}">${ic(icon)}<span class="pk-tab-t"><span class="pk-tab-l">${label}</span><span class="pk-tab-v${v ? '' : ' none'}">${esc(v || 'None')}</span></span></button>`;
+  const build = () => `${canStart ? `<div class="pk-tabs" role="group" aria-label="Dates">${tabHTML('start', 'Starts', 'calendar', valText(stV()))}${tabHTML('deadline', 'Deadline', 'flag', valText(dlV()))}</div>` : '<div class="pk-h">Deadline</div>'}
+    <input class="pk-in" id="pk-in" placeholder="${tab === 'start' ? 'tomorrow, jan 5, in 2 weeks…' : 'fri, next month, 11/30…'}" autocomplete="off" aria-label="Type ${tab === 'start' ? 'a start date' : 'a deadline'}">
+    <div class="pk-hint" id="pk-hint"></div>
+    <div class="cal" id="cal">${cal()}</div>
+    ${tab === 'start' ? `<div class="pk-note">${note()}</div>` : ''}
+    <button class="pk-clear" data-pk="clear">${esc(clearLabel())}</button>`;
+  let L = null;
+  const redraw = () => { L.el.innerHTML = build(); const inp = $('#pk-in', L.el); if (inp && !isCoarse()) inp.focus({ preventScroll: true }); };
+  const go = (k) => { tab = k; aim(); redraw(); };
+  /* a start: { date }, 'today', 'evening', 'someday' or 'clear'. Then on to the deadline */
+  const setStart = (choice) => { applyWhen(ids, choice); if (L.el.isConnected) go('deadline'); };
+  const setDeadline = (date) => { closeLayer(L); applyDeadline(ids, date); };
+  // what typing gives: { date } for a day, or a word; null when it isn't one, with why
+  const read = (raw) => {
+    const p = parseDateText(raw); if (!p) return { why: 'Keep typing — try “fri” or “oct 24”' };
+    const date = p.date || (p.special === 'today' || p.special === 'evening' ? T() : null);
+    if (tab === 'deadline') {
+      if (!date) return { why: 'A deadline needs a day' };
+      const lo = minDeadline(); if (lo && date < lo) return { why: `That’s before it starts (${fmtShort(lo)})` };
+      return { p, date };
+    }
+    const hi = maxStart(); if (date && hi && date > hi) return { why: `That’s after the deadline (${fmtShort(hi)})` };
+    return { p, date };
+  };
+  L = openLayer({ html: build(), anchor, cls: 'picker dates', onMount: (el) => {
+    el.addEventListener('input', (e) => {
+      if (e.target.id !== 'pk-in') return;
+      const inp = e.target, hint = $('#pk-hint', el), r = read(inp.value);
+      hint.textContent = inp.value.trim() ? (r.p ? '→ ' + describeParsed(r.p) : r.why) : '';
+      hint.classList.toggle('bad', !r.p);
+      if (r.p && r.date) { const d = pd(r.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = cal(r.date); }
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target.id !== 'pk-in' || e.key !== 'Enter') return; e.preventDefault();
+      const r = read(e.target.value); if (!r.p) return;
+      if (tab === 'deadline') return setDeadline(r.date);
+      const sp = r.p.special;
+      setStart(sp === 'anytime' ? 'clear' : r.p.date ? { date: r.p.date } : sp);
+    });
+    el.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-pk-tab]'); if (t) { if (t.dataset.pkTab !== tab) go(t.dataset.pkTab); return; }
+      const c = e.target.closest('[data-cal]');
+      if (c) { cm += +c.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = cal(); return; }
+      const d = e.target.closest('[data-date]');
+      if (d && !d.disabled) { if (tab === 'start') setStart({ date: d.dataset.date }); else setDeadline(d.dataset.date); return; }
+      if (e.target.closest('[data-pk="clear"]')) { if (tab === 'start') setStart('clear'); else setDeadline(null); }
+    });
+    // hovering a day previews the span it would make with the other date
+    el.addEventListener('pointerover', (e) => {
+      const h = e.target.closest('.cal-d'), v = h && !h.disabled ? h.dataset.date : null;
+      const s = dateOnly(stV()), dl = dlV() || null;
+      const a = tab === 'start' ? v || s : s, b = tab === 'start' ? dl : v || dl;
+      $$('.cal-d', el).forEach((c) => c.classList.toggle('rg', !!(a && b && c.dataset.date > a && c.dataset.date < b)));
+    });
+    const inp = $('#pk-in', el); if (inp && !isCoarse()) inp.focus({ preventScroll: true });
   } });
   return L;
 }

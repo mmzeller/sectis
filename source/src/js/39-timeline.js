@@ -1,8 +1,9 @@
 /* ===================== Timeline =====================
    Deadlines laid out across the coming weeks or months, so you can see what's due when and
-   where things pile up. Each project with a deadline is a bar from its start (its When date,
-   or the day it was made) to its deadline, filled in as its to-dos get done; each to-do with a
-   deadline is a flag on its day (a bar when it also has a start date). Grouped by area, then
+   where things pile up. Each project with a deadline is a bar from its start to its deadline,
+   filled in as its to-dos get done: its own start date (its When), or else the first When of
+   anything inside it (a softer, dashed bar), or else just a flag on its deadline. Each to-do with
+   a deadline is a flag on its day (a bar when it also has a start date). Grouped by area, then
    project, soonest first. Overdue ones sit at the left edge in red.
    - 2 Weeks, Month, 3 Months or Custom; ‹ › page through time, Today comes back to this week.
    - ••• → Scheduled To-Dos Too adds to-dos and projects that only have a When date.
@@ -52,25 +53,47 @@ function tlRange() {
 /* long spans go by the week: week columns, a week to each cell of the Due row, no date labels */
 const tlWeekly = (r = tlRange()) => r.days > 63;
 const tlSched = (x) => (x.start === 'anytime' && x.when ? x.when : null);
+/* a project without a start date of its own starts with the first When of anything inside it:
+   its to-dos and sub-projects, all the way down (canceled ones and repeat templates aside).
+   Worked out once per drawing (timelineData, boardTimelineRows): project id → { d, x } */
+let tlStarts = null;
+function tlInnerStarts() {
+  const m = new Map(), up = (x) => (x.type === 'todo' ? x.projectId : x.parentId);
+  const note = (x) => {
+    const d = tlSched(x); if (!d) return;
+    let pid = up(x), guard = 0;
+    while (pid && guard++ < 50) {
+      const q = getP(pid); if (!q) break;
+      const cur = m.get(pid); if (!cur || d < cur.d) m.set(pid, { d, x });
+      pid = q.parentId && q.parentId !== q.id ? q.parentId : null;
+    }
+  };
+  const counts = (x) => !x.trashed && !x.isTemplate && !x.isDraft && !x.blueprint && x.status !== 'canceled';
+  for (const t of S.todos) if (counts(t)) note(t);
+  for (const q of S.projects) if (counts(q)) note(q);
+  return m;
+}
+const tlFirstInside = (p) => (tlStarts || (tlStarts = tlInnerStarts())).get(p.id) || null;
 
 /* ---- what goes on it ---- */
 // one item's place in time: a (start) to b (end); null when it has nothing in this range
 function tlEntry(x, r) {
   const dl = x.deadline || null, st = tlSched(x);
-  let a, b, implicit = false;
+  let a, b, implicit = false, via = null;
   if (dl) {
     if (st && st <= dl) a = st;
-    else if (x.type === 'project') { const made = stampDay(x.createdAt || Date.now()); a = made < dl ? made : dl; implicit = a < dl; }
+    else if (x.type === 'project' && !st) { const f = tlFirstInside(x); if (f && f.d < dl) { a = f.d; implicit = true; via = f.x; } else a = dl; } // no start of its own: its first thing inside, or a flag
     else a = dl;
     b = dl;
   } else if (ui.tl.when && st) { a = b = st; } else return null;
   const open = x.status === 'open';
   const overdue = !!dl && dl < r.from && open;
   if (!overdue && !(b >= r.from && a <= r.to)) return null;
-  return { x, a, b, dl, st, implicit, overdue, late: !!dl && dl < T0() && open };
+  return { x, a, b, dl, st, implicit, via, overdue, late: !!dl && dl < T0() && open };
 }
 const tlSort = (e, f) => (e.b < f.b ? -1 : e.b > f.b ? 1 : e.a < f.a ? -1 : e.a > f.a ? 1 : byOrder(e.x, f.x));
 function timelineData(r, tagged = true) {
+  tlStarts = tlInnerStarts();
   const keep = (x) => !tagged || matchesTagFilter(x);
   const todos = [];
   for (const t of S.todos) { if (!liveTodo(t) || !inLiveProject(t) || !inFocus(t) || !keep(t)) continue; const e = tlEntry(t, r); if (e) todos.push(e); }
@@ -200,7 +223,7 @@ const tlHeadHTML = (months, scale, busy) => `<div class="tl-head"><div class="tl
 function tlTrackHTML(e, r, opts = {}) {
   const idx = (d) => diffDays(r.from, d), last = r.days - 1;
   const x = e.x, col = tlColor(x), style = col ? `;--tlc:${col}` : '';
-  const tip = esc(`${x.title || (x.type === 'project' ? 'New Project' : 'New To-Do')}: ${e.dl ? `deadline ${fmtDate(e.dl)}` : ''}${e.st && (!e.dl || e.st < e.dl) ? `${e.dl ? ', ' : ''}starts ${fmtDate(e.st)}` : ''}${e.implicit ? `, made ${fmtDate(e.a)}` : ''}`);
+  const tip = esc(`${x.title || (x.type === 'project' ? 'New Project' : 'New To-Do')}: ${e.dl ? `deadline ${fmtDate(e.dl)}` : ''}${e.st && (!e.dl || e.st < e.dl) ? `${e.dl ? ', ' : ''}starts ${fmtDate(e.st)}` : ''}${e.implicit ? `, starts ${fmtDate(e.a)} with “${tlShort(tlName(e.via), 40)}” (no start date of its own)` : ''}`);
   if (e.overdue) return `<button class="tl-od" data-tl-item data-tlid="${x.id}" style="left:2px" title="${tip}">${ic('chevL')}<span>${esc(fmtDate(e.dl, { weekday: false }))}</span></button>`;
   const label = (n, cls = '') => (tlWeekly(r) || opts.nolabel || !tlDateText(e) ? '' : n > last - 3 ? `<span class="tl-dt left ${cls}" style="right:calc(100% - ${tlAt(n)} + 2px)">${esc(tlDateText(e))}</span>` : `<span class="tl-dt ${cls}" style="left:${tlAt(n + 1)}">${esc(tlDateText(e))}</span>`);
   const bi = idx(e.b);
@@ -466,7 +489,7 @@ function tlItemMenu(id, anchor) {
   const isP = x.type === 'project', items = [{ header: x.title || (isP ? 'New Project' : 'New To-Do') }];
   items.push({ label: isP ? 'Open Project' : 'Open To-Do', icon: isP ? 'project' : 'move', fn: () => (isP ? navigate('project:' + id) : revealTodo(id)) });
   items.push({ label: x.deadline ? `Deadline: ${fmtDate(x.deadline)}…` : 'Deadline…', icon: 'flag', hint: 'D', fn: () => openWhen([id], anchor, 'deadline') });
-  items.push({ label: tlSched(x) ? `Starts ${fmtDate(tlSched(x))}…` : 'When…', icon: 'calendar', hint: 'S', fn: () => openWhen([id], anchor) });
+  items.push({ label: tlSched(x) ? `Starts ${fmtDate(tlSched(x))}…` : 'Start Date…', icon: 'calendar', fn: () => openWhen([id], anchor, 'start') });
   if (!isP) items.push({ label: x.status === 'open' ? 'Complete' : 'Mark as Not Done', icon: 'check', fn: () => toggleComplete([id]) });
   if (x.deadline) items.push({ sep: 1 }, { label: 'Remove Deadline', icon: 'x', fn: () => { commit('Remove Deadline', () => { x.deadline = null; touch(x); }); toast('Deadline removed', { undo: true }); } });
   openMenu(anchor, items);
@@ -556,6 +579,7 @@ function timelineExport(B, f) {
    it shows one (the Timeline button). */
 function toggleBoardTimeline() { const b = curBoard(); b.tl = !b.tl; saveBoard(); render(); }
 function boardTimelineRows(r) {
+  tlStarts = tlInnerStarts();
   const rows = [], seen = new Set();
   const live = (t) => liveTodo(t) && inLiveProject(t) && inFocus(t) && matchesTagFilter(t);
   const entries = (list) => list.map((t) => tlEntry(t, r)).filter(Boolean).sort(tlSort);

@@ -644,6 +644,21 @@ kbd { font: 11px/1 var(--mono); color: var(--muted); border: 1px solid var(--lin
 .cal-d.today { color: var(--c-today); font-weight: 700; }
 .cal-d.today::after { content: "★"; font-size: 0; }
 .cal-d.sel { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+/* the dates picker: Starts and Deadline tabs, the days between them shaded, the other one ringed */
+.cal-d.rg { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.cal-d.mark { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); font-weight: 650; }
+.cal-d:disabled { cursor: default; }
+.pk-tabs { display: flex; gap: 4px; padding: 2px; margin-bottom: 8px; border-radius: var(--r-m); background: var(--hover); }
+.pk-tab { flex: 1; display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px 8px; border-radius: var(--r-s); text-align: left; color: var(--muted); }
+.pk-tab .ic { width: 16px; height: 16px; flex: none; }
+.pk-tab[data-pk-tab="deadline"] .ic { color: var(--red); }
+.pk-tab-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.pk-tab-l { font-size: var(--fs-2xs); font-weight: 650; text-transform: uppercase; letter-spacing: .04em; }
+.pk-tab-v { font-size: var(--fs-s); font-weight: 600; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-tab-v.none { color: var(--faint); font-weight: 500; }
+.pk-tab:not(.on):hover { background: color-mix(in srgb, var(--raise) 55%, transparent); }
+.pk-tab.on { background: var(--raise); color: var(--fg); box-shadow: var(--shadow-1); }
+.pk-note { padding: 2px 10px 4px; font-size: var(--fs-xs); color: var(--muted); }
 
 .menu-i { display: flex; align-items: center; gap: 9px; width: 100%; padding: 5px 10px 5px 9px; border-radius: var(--r-s); text-align: left; }
 .menu-i:hover, .menu-i.kbd { background: var(--hover); }
@@ -1590,7 +1605,8 @@ button.ucal-d:hover { background: var(--hover); }
 .tl-bar, .tl-mk, .tl-od { --tlc: var(--accent); }
 .tl-bar { position: absolute; top: 7px; height: 16px; border-radius: var(--r-s); background: color-mix(in srgb, var(--tlc) 22%, var(--bg)); border: 1px solid color-mix(in srgb, var(--tlc) 55%, transparent); cursor: grab; touch-action: none; overflow: visible; z-index: 1; }
 .tl-proj .tl-bar { top: 6px; height: 18px; }
-.tl-bar.soft { background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--tlc) 22%, var(--bg)) 28px); border-left-color: transparent; }
+/* a project with no start of its own, from the first thing inside it: lighter, dashed */
+.tl-bar.soft { background: color-mix(in srgb, var(--tlc) 11%, var(--bg)); border-style: dashed; }
 .tl-bar.cut-l { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-style: dashed; }
 .tl-bar.cut-r { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-style: dashed; }
 .tl-bar.late { --tlc: var(--red); }
@@ -2005,7 +2021,7 @@ button.np-gl:hover { color: var(--fg); }
 'use strict';
 const SECTIS_WEB = true;
 /* ===================== Utilities, dates, icons ===================== */
-const APP_VERSION = '1.59.0';
+const APP_VERSION = '1.60.0';
 const STORE_KEY = 'sectis.data.v1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -4270,60 +4286,66 @@ function listKeys(el, sel, input) {
   return { reset: () => { k = -1; mark(); }, first: () => { k = 0; mark(); } };
 }
 
-/* ---- calendar ---- */
-function calHTML(y, m, selected, allowPast, maxDate = null) {
-  const ws = S.settings.weekStart || 0, T = T0();
+/* ---- calendar ----
+   o.minDate: days before it can't be picked (like maxDate after it). o.range ({ a, b }) shades
+   the days from a to b; o.mark rings one more day (named o.markLabel), like the deadline while
+   you pick a start. */
+function calHTML(y, m, selected, allowPast, maxDate = null, o = {}) {
+  const ws = S.settings.weekStart || 0, T = T0(), lo = o.minDate || null, rg = o.range || null;
   const first = new Date(y, m, 1).getDay(), offset = (first - ws + 7) % 7, n = daysInMonth(y, m);
   let cells = '';
   for (let i = 0; i < 7; i++) cells += `<span class="wd">${WD[(i + ws) % 7].slice(0, 2)}</span>`;
   for (let i = 0; i < offset; i++) cells += '<span></span>';
   for (let d = 1; d <= n; d++) {
     const s = dateFromParts(y, m, d);
-    const cls = ['cal-d'];
-    if (s === T) cls.push('today'); if (s === selected) cls.push('sel'); if ((!allowPast && s < T) || (maxDate && s > maxDate)) cls.push('past');
-    cells += `<button class="${cls.join(' ')}" data-date="${s}"${maxDate && s > maxDate ? ' disabled' : ''} aria-label="${fmtDate(s)}">${s === T ? '★' : d}</button>`;
+    const cls = ['cal-d'], off = (maxDate && s > maxDate) || (lo && s < lo);
+    if (s === T) cls.push('today'); if (s === selected) cls.push('sel'); if ((!allowPast && s < T) || off) cls.push('past');
+    if (rg && s > rg.a && s < rg.b) cls.push('rg');
+    const marked = o.mark && s === o.mark && s !== selected;
+    if (marked) cls.push('mark');
+    cells += `<button class="${cls.join(' ')}" data-date="${s}"${off ? ' disabled' : ''} aria-label="${fmtDate(s)}${marked && o.markLabel ? ', ' + o.markLabel : ''}"${marked && o.markLabel ? ` title="${esc(o.markLabel)}"` : ''}>${s === T ? '★' : d}</button>`;
   }
   return `<div class="cal-h"><button class="ib" data-cal="-1" aria-label="Previous month">${ic('chevL')}</button><span>${MONTHS[m]} ${y}</span><button class="ib" data-cal="1" aria-label="Next month">${ic('chevR')}</button></div><div class="cal-g">${cells}</div>`;
 }
 
-/* ---- When / Deadline picker ---- */
+/* ---- When picker ----
+   (Deadline… and Start Date… open the dates picker below: openWhen(ids, anchor, 'deadline' | 'start').) */
 function openWhen(ids, anchor, mode = 'when') {
+  if (mode !== 'when') return openDates(ids, anchor, mode);
   ids = ids.filter((id) => itemById(id));
   if (!ids.length) return;
   const items = itemsFor(ids);
   const x0 = items[0];
-  if (mode === 'when' && x0.isTemplate) { openRepeat(x0.id, anchor); return; }
-  const sel = mode === 'when' ? x0.when : x0.deadline;
+  if (x0.isTemplate) { openRepeat(x0.id, anchor); return; }
+  const sel = x0.when;
   let view = pd(sel || T0()); let cy = view.getFullYear(), cm = view.getMonth();
   let pendingRem = x0.reminder || null, remOpen = !!x0.reminder;
   const hasDate = () => items.some((x) => x.when);
   // in a project with a When, clearing one puts it back to the project's date (43-follow.js)
-  const homes = mode === 'when' ? [...new Set(items.map(whenHome))] : [null];
+  const homes = [...new Set(items.map(whenHome))];
   const home = homes.length === 1 && homes[0] && homes[0].start === 'anytime' && homes[0].when ? homes[0] : null;
-  const allHomesDated = mode === 'when' && homes.every((h) => h && h.start === 'anytime' && h.when);
-  const from = mode === 'when' && items.every((x) => whenParent(x)) ? whenParent(x0) : null;
+  const allHomesDated = homes.every((h) => h && h.start === 'anytime' && h.when);
+  const from = items.every((x) => whenParent(x)) ? whenParent(x0) : null;
   const clearLabel = home ? `Same as ${tlShort(pTitle(home), 30)}` : allHomesDated ? 'Same as Their Projects' : 'Clear';
+  // its deadline is ringed on the calendar, for reference
+  const dl = items.map((x) => x.deadline).filter(Boolean).sort()[0] || null;
   const remHTML = () => remOpen ? `<div class="pk-rem">${ic('bell')}<input type="time" id="pk-time" value="${pendingRem || '09:00'}" aria-label="Reminder time"><button class="ib" data-pk="rem-clear" aria-label="Remove reminder">${ic('x')}</button></div>` : `<button class="pk-opt" data-pk="rem-add">${ic('bell')}Add Reminder</button>`;
-  const build = () => `<div class="pk-h">${mode === 'when' ? 'When' : 'Deadline'}${from && items.length === 1 ? `<span class="pk-from"> · same as ${esc(tlShort(pTitle(from), 30))}</span>` : ''}</div>
-    <input class="pk-in" id="pk-in" placeholder="${mode === 'when' ? 'tomorrow, fri, oct 24, in 2 weeks…' : 'fri, next month, 11/30…'}" autocomplete="off" aria-label="Type a date">
+  const cal = (s = sel) => calHTML(cy, cm, s, false, null, dl ? { mark: dl, markLabel: 'Deadline' } : {});
+  const build = () => `<div class="pk-h">When${from && items.length === 1 ? `<span class="pk-from"> · same as ${esc(tlShort(pTitle(from), 30))}</span>` : ''}</div>
+    <input class="pk-in" id="pk-in" placeholder="tomorrow, fri, oct 24, in 2 weeks…" autocomplete="off" aria-label="Type a date">
     <div class="pk-hint" id="pk-hint"></div>
-    ${mode === 'when' ? `<button class="pk-opt today${x0.when && x0.when <= T0() && !x0.evening ? ' on' : ''}" data-pk="today">${ic('star')}Today</button><button class="pk-opt evening${isEveningItem(x0) ? ' on' : ''}" data-pk="evening">${ic('moon')}This Evening</button>` : ''}
-    <div class="cal" id="cal">${calHTML(cy, cm, sel, mode === 'deadline')}</div>
-    ${mode === 'when' ? `<button class="pk-opt someday${x0.start === 'someday' ? ' on' : ''}" data-pk="someday">${ic('box')}Someday</button><div id="pk-remwrap">${remHTML()}</div>` : ''}
+    <button class="pk-opt today${x0.when && x0.when <= T0() && !x0.evening ? ' on' : ''}" data-pk="today">${ic('star')}Today</button><button class="pk-opt evening${isEveningItem(x0) ? ' on' : ''}" data-pk="evening">${ic('moon')}This Evening</button>
+    <div class="cal" id="cal">${cal()}</div>
+    <button class="pk-opt someday${x0.start === 'someday' ? ' on' : ''}" data-pk="someday">${ic('box')}Someday</button><div id="pk-remwrap">${remHTML()}</div>
     <button class="pk-clear${from ? ' on' : ''}" data-pk="clear"${home || allHomesDated ? ' title="Start when its project does, and move when the project’s date moves"' : ''}>${esc(clearLabel)}</button>`;
   const L = openLayer({ html: build(), anchor, cls: 'picker', onMount: (el) => {
     const inp = $('#pk-in', el), hint = $('#pk-hint', el);
-    const apply = (choice) => {
-      closeLayer(L);
-      if (mode === 'deadline') { applyDeadline(ids, choice && choice.date ? choice.date : choice === 'today' || choice === 'evening' ? T0() : null); return; }
-      applyWhen(ids, choice, remOpen ? (pendingRem || '09:00') : null);
-    };
+    const apply = (choice) => { closeLayer(L); applyWhen(ids, choice, remOpen ? (pendingRem || '09:00') : null); };
     inp.addEventListener('input', () => {
       const p = parseDateText(inp.value);
-      const ok = p && (mode === 'when' || p.date || p.special === 'today');
-      hint.textContent = inp.value.trim() ? (ok ? '→ ' + describeParsed(p) : 'Keep typing — try “fri” or “oct 24”') : '';
-      hint.classList.toggle('bad', !ok);
-      if (ok && p.date) { const d = pd(p.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = calHTML(cy, cm, p.date, mode === 'deadline'); }
+      hint.textContent = inp.value.trim() ? (p ? '→ ' + describeParsed(p) : 'Keep typing — try “fri” or “oct 24”') : '';
+      hint.classList.toggle('bad', !p);
+      if (p && p.date) { const d = pd(p.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = cal(p.date); }
     });
     inp.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return; e.preventDefault();
@@ -4332,18 +4354,134 @@ function openWhen(ids, anchor, mode = 'when') {
       apply(p.date ? { date: p.date } : p.special);
     });
     el.addEventListener('click', (e) => {
-      const cal = e.target.closest('[data-cal]');
-      if (cal) { cm += +cal.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = calHTML(cy, cm, sel, mode === 'deadline'); return; }
+      const c = e.target.closest('[data-cal]');
+      if (c) { cm += +c.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = cal(); return; }
       const d = e.target.closest('[data-date]'); if (d) { apply({ date: d.dataset.date }); return; }
       const b = e.target.closest('[data-pk]'); if (!b) return;
       const k = b.dataset.pk;
       if (k === 'rem-add') { remOpen = true; pendingRem = pendingRem || '09:00'; $('#pk-remwrap', el).innerHTML = remHTML(); if (hasDate()) applyReminder(ids, pendingRem); const ti = $('#pk-time', el); if (ti && !isCoarse()) ti.focus(); return; }
       if (k === 'rem-clear') { remOpen = false; pendingRem = null; $('#pk-remwrap', el).innerHTML = remHTML(); if (hasDate()) applyReminder(ids, null); return; }
-      if (k === 'clear') { apply(mode === 'when' ? 'clear' : null); return; }
       apply(k);
     });
     el.addEventListener('change', (e) => { if (e.target.id === 'pk-time') { pendingRem = e.target.value || null; if (hasDate()) applyReminder(ids, pendingRem); } });
     if (!isCoarse()) inp.focus({ preventScroll: true });
+  } });
+  return L;
+}
+
+/* ---- Dates picker: a start date and a deadline ----
+   Deadline… (D) opens it on the Deadline tab, Start Date… on the Starts tab. The start date is the
+   When date: a to-do waits in Upcoming until then, and a project's to-dos and sub-projects without
+   a date of their own start then too (43-follow.js). So a deadline no longer has to mean "starting
+   today": pick when it can start and the Timeline's bar begins there.
+   - Picking a start moves on to the Deadline tab, so both are set in one go (start first, then
+     the deadline); picking a deadline closes it. Clear on either tab clears only that one.
+   - The calendar shades the days between the two and rings the other one. A start can't come
+     after the deadline, and a deadline can't come before the start: those days are greyed out.
+   - Repeating to-dos (templates) only have the Deadline tab: their When is the repeat schedule. */
+function openDates(ids, anchor, tab = 'deadline') {
+  ids = ids.filter((id) => itemById(id));
+  if (!ids.length) return;
+  const items = () => itemsFor(ids);
+  const canStart = items().every((x) => !x.isTemplate);
+  if (!canStart) tab = 'deadline';
+  const T = () => T0();
+  // one value for all of them, or undefined when they differ
+  const same = (f) => { const v = items().map(f); return v.every((y) => y === v[0]) ? v[0] : undefined; };
+  const startOf = (x) => (x.start === 'someday' ? 'someday' : x.start === 'anytime' && x.when ? x.when : null);
+  const stV = () => same(startOf), dlV = () => same((x) => x.deadline || null);
+  const dateOnly = (v) => (v && v !== 'someday' ? v : null);
+  // the bounds: a start no later than the earliest deadline, a deadline no earlier than the latest start
+  // (a deadline that's already passed leaves the start free: every day would be greyed out)
+  const maxStart = () => { const d = items().map((x) => x.deadline).filter(Boolean).sort()[0] || null; return d && d >= T() ? d : null; };
+  const minDeadline = () => items().map((x) => dateOnly(startOf(x))).filter(Boolean).sort().pop() || null;
+  const fmtShort = (d) => (d === T() ? 'Today' : fmtDate(d, { weekday: false }));
+  const valText = (v) => (v === undefined ? 'Mixed' : v === 'someday' ? 'Someday' : v ? fmtShort(v) : '');
+  let cy, cm;
+  const aim = () => {
+    const v = tab === 'start' ? dateOnly(stV()) : dlV() || dateOnly(stV());
+    const d = pd(v || T()); cy = d.getFullYear(); cm = d.getMonth();
+  };
+  aim();
+  const cal = (pick) => {
+    const s = dateOnly(stV()), dl = dlV() || null;
+    if (tab === 'start') {
+      const sel = pick || s, mx = maxStart();
+      return calHTML(cy, cm, sel, false, mx, { range: sel && dl && sel < dl ? { a: sel, b: dl } : null, mark: dl, markLabel: 'Deadline' });
+    }
+    const sel = pick || dl;
+    return calHTML(cy, cm, sel, true, null, { minDate: minDeadline(), range: s && sel && s < sel ? { a: s, b: sel } : null, mark: s, markLabel: 'Starts' });
+  };
+  const note = () => {
+    if (tab !== 'start') return '';
+    const xs = items(), x0 = xs[0];
+    const from = xs.every((x) => whenParent(x)) ? whenParent(x0) : null;
+    if (from) return `Same as ${esc(tlShort(pTitle(from), 30))}: it moves when the project’s does.`;
+    if (xs.every((x) => x.type === 'project')) return 'Its to-dos and sub-projects without a date of their own start then too.';
+    return 'It waits in Upcoming until then.';
+  };
+  const clearLabel = () => {
+    if (tab === 'deadline') return 'Clear Deadline';
+    const homes = [...new Set(items().map(whenHome))];
+    const home = homes.length === 1 && homes[0] && homes[0].start === 'anytime' && homes[0].when ? homes[0] : null;
+    return home ? `Same as ${tlShort(pTitle(home), 30)}` : homes.every((h) => h && h.start === 'anytime' && h.when) ? 'Same as Their Projects' : 'Clear Start Date';
+  };
+  const tabHTML = (k, label, icon, v) => `<button class="pk-tab${tab === k ? ' on' : ''}" data-pk-tab="${k}" aria-pressed="${tab === k}">${ic(icon)}<span class="pk-tab-t"><span class="pk-tab-l">${label}</span><span class="pk-tab-v${v ? '' : ' none'}">${esc(v || 'None')}</span></span></button>`;
+  const build = () => `${canStart ? `<div class="pk-tabs" role="group" aria-label="Dates">${tabHTML('start', 'Starts', 'calendar', valText(stV()))}${tabHTML('deadline', 'Deadline', 'flag', valText(dlV()))}</div>` : '<div class="pk-h">Deadline</div>'}
+    <input class="pk-in" id="pk-in" placeholder="${tab === 'start' ? 'tomorrow, jan 5, in 2 weeks…' : 'fri, next month, 11/30…'}" autocomplete="off" aria-label="Type ${tab === 'start' ? 'a start date' : 'a deadline'}">
+    <div class="pk-hint" id="pk-hint"></div>
+    <div class="cal" id="cal">${cal()}</div>
+    ${tab === 'start' ? `<div class="pk-note">${note()}</div>` : ''}
+    <button class="pk-clear" data-pk="clear">${esc(clearLabel())}</button>`;
+  let L = null;
+  const redraw = () => { L.el.innerHTML = build(); const inp = $('#pk-in', L.el); if (inp && !isCoarse()) inp.focus({ preventScroll: true }); };
+  const go = (k) => { tab = k; aim(); redraw(); };
+  /* a start: { date }, 'today', 'evening', 'someday' or 'clear'. Then on to the deadline */
+  const setStart = (choice) => { applyWhen(ids, choice); if (L.el.isConnected) go('deadline'); };
+  const setDeadline = (date) => { closeLayer(L); applyDeadline(ids, date); };
+  // what typing gives: { date } for a day, or a word; null when it isn't one, with why
+  const read = (raw) => {
+    const p = parseDateText(raw); if (!p) return { why: 'Keep typing — try “fri” or “oct 24”' };
+    const date = p.date || (p.special === 'today' || p.special === 'evening' ? T() : null);
+    if (tab === 'deadline') {
+      if (!date) return { why: 'A deadline needs a day' };
+      const lo = minDeadline(); if (lo && date < lo) return { why: `That’s before it starts (${fmtShort(lo)})` };
+      return { p, date };
+    }
+    const hi = maxStart(); if (date && hi && date > hi) return { why: `That’s after the deadline (${fmtShort(hi)})` };
+    return { p, date };
+  };
+  L = openLayer({ html: build(), anchor, cls: 'picker dates', onMount: (el) => {
+    el.addEventListener('input', (e) => {
+      if (e.target.id !== 'pk-in') return;
+      const inp = e.target, hint = $('#pk-hint', el), r = read(inp.value);
+      hint.textContent = inp.value.trim() ? (r.p ? '→ ' + describeParsed(r.p) : r.why) : '';
+      hint.classList.toggle('bad', !r.p);
+      if (r.p && r.date) { const d = pd(r.date); cy = d.getFullYear(); cm = d.getMonth(); $('#cal', el).innerHTML = cal(r.date); }
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.target.id !== 'pk-in' || e.key !== 'Enter') return; e.preventDefault();
+      const r = read(e.target.value); if (!r.p) return;
+      if (tab === 'deadline') return setDeadline(r.date);
+      const sp = r.p.special;
+      setStart(sp === 'anytime' ? 'clear' : r.p.date ? { date: r.p.date } : sp);
+    });
+    el.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-pk-tab]'); if (t) { if (t.dataset.pkTab !== tab) go(t.dataset.pkTab); return; }
+      const c = e.target.closest('[data-cal]');
+      if (c) { cm += +c.dataset.cal; if (cm < 0) { cm = 11; cy--; } if (cm > 11) { cm = 0; cy++; } $('#cal', el).innerHTML = cal(); return; }
+      const d = e.target.closest('[data-date]');
+      if (d && !d.disabled) { if (tab === 'start') setStart({ date: d.dataset.date }); else setDeadline(d.dataset.date); return; }
+      if (e.target.closest('[data-pk="clear"]')) { if (tab === 'start') setStart('clear'); else setDeadline(null); }
+    });
+    // hovering a day previews the span it would make with the other date
+    el.addEventListener('pointerover', (e) => {
+      const h = e.target.closest('.cal-d'), v = h && !h.disabled ? h.dataset.date : null;
+      const s = dateOnly(stV()), dl = dlV() || null;
+      const a = tab === 'start' ? v || s : s, b = tab === 'start' ? dl : v || dl;
+      $$('.cal-d', el).forEach((c) => c.classList.toggle('rg', !!(a && b && c.dataset.date > a && c.dataset.date < b)));
+    });
+    const inp = $('#pk-in', el); if (inp && !isCoarse()) inp.focus({ preventScroll: true });
   } });
   return L;
 }
@@ -12098,9 +12236,10 @@ function placeAutocomplete(ti, box, onPick) {
 
 /* ===================== Timeline =====================
    Deadlines laid out across the coming weeks or months, so you can see what's due when and
-   where things pile up. Each project with a deadline is a bar from its start (its When date,
-   or the day it was made) to its deadline, filled in as its to-dos get done; each to-do with a
-   deadline is a flag on its day (a bar when it also has a start date). Grouped by area, then
+   where things pile up. Each project with a deadline is a bar from its start to its deadline,
+   filled in as its to-dos get done: its own start date (its When), or else the first When of
+   anything inside it (a softer, dashed bar), or else just a flag on its deadline. Each to-do with
+   a deadline is a flag on its day (a bar when it also has a start date). Grouped by area, then
    project, soonest first. Overdue ones sit at the left edge in red.
    - 2 Weeks, Month, 3 Months or Custom; ‹ › page through time, Today comes back to this week.
    - ••• → Scheduled To-Dos Too adds to-dos and projects that only have a When date.
@@ -12150,25 +12289,47 @@ function tlRange() {
 /* long spans go by the week: week columns, a week to each cell of the Due row, no date labels */
 const tlWeekly = (r = tlRange()) => r.days > 63;
 const tlSched = (x) => (x.start === 'anytime' && x.when ? x.when : null);
+/* a project without a start date of its own starts with the first When of anything inside it:
+   its to-dos and sub-projects, all the way down (canceled ones and repeat templates aside).
+   Worked out once per drawing (timelineData, boardTimelineRows): project id → { d, x } */
+let tlStarts = null;
+function tlInnerStarts() {
+  const m = new Map(), up = (x) => (x.type === 'todo' ? x.projectId : x.parentId);
+  const note = (x) => {
+    const d = tlSched(x); if (!d) return;
+    let pid = up(x), guard = 0;
+    while (pid && guard++ < 50) {
+      const q = getP(pid); if (!q) break;
+      const cur = m.get(pid); if (!cur || d < cur.d) m.set(pid, { d, x });
+      pid = q.parentId && q.parentId !== q.id ? q.parentId : null;
+    }
+  };
+  const counts = (x) => !x.trashed && !x.isTemplate && !x.isDraft && !x.blueprint && x.status !== 'canceled';
+  for (const t of S.todos) if (counts(t)) note(t);
+  for (const q of S.projects) if (counts(q)) note(q);
+  return m;
+}
+const tlFirstInside = (p) => (tlStarts || (tlStarts = tlInnerStarts())).get(p.id) || null;
 
 /* ---- what goes on it ---- */
 // one item's place in time: a (start) to b (end); null when it has nothing in this range
 function tlEntry(x, r) {
   const dl = x.deadline || null, st = tlSched(x);
-  let a, b, implicit = false;
+  let a, b, implicit = false, via = null;
   if (dl) {
     if (st && st <= dl) a = st;
-    else if (x.type === 'project') { const made = stampDay(x.createdAt || Date.now()); a = made < dl ? made : dl; implicit = a < dl; }
+    else if (x.type === 'project' && !st) { const f = tlFirstInside(x); if (f && f.d < dl) { a = f.d; implicit = true; via = f.x; } else a = dl; } // no start of its own: its first thing inside, or a flag
     else a = dl;
     b = dl;
   } else if (ui.tl.when && st) { a = b = st; } else return null;
   const open = x.status === 'open';
   const overdue = !!dl && dl < r.from && open;
   if (!overdue && !(b >= r.from && a <= r.to)) return null;
-  return { x, a, b, dl, st, implicit, overdue, late: !!dl && dl < T0() && open };
+  return { x, a, b, dl, st, implicit, via, overdue, late: !!dl && dl < T0() && open };
 }
 const tlSort = (e, f) => (e.b < f.b ? -1 : e.b > f.b ? 1 : e.a < f.a ? -1 : e.a > f.a ? 1 : byOrder(e.x, f.x));
 function timelineData(r, tagged = true) {
+  tlStarts = tlInnerStarts();
   const keep = (x) => !tagged || matchesTagFilter(x);
   const todos = [];
   for (const t of S.todos) { if (!liveTodo(t) || !inLiveProject(t) || !inFocus(t) || !keep(t)) continue; const e = tlEntry(t, r); if (e) todos.push(e); }
@@ -12298,7 +12459,7 @@ const tlHeadHTML = (months, scale, busy) => `<div class="tl-head"><div class="tl
 function tlTrackHTML(e, r, opts = {}) {
   const idx = (d) => diffDays(r.from, d), last = r.days - 1;
   const x = e.x, col = tlColor(x), style = col ? `;--tlc:${col}` : '';
-  const tip = esc(`${x.title || (x.type === 'project' ? 'New Project' : 'New To-Do')}: ${e.dl ? `deadline ${fmtDate(e.dl)}` : ''}${e.st && (!e.dl || e.st < e.dl) ? `${e.dl ? ', ' : ''}starts ${fmtDate(e.st)}` : ''}${e.implicit ? `, made ${fmtDate(e.a)}` : ''}`);
+  const tip = esc(`${x.title || (x.type === 'project' ? 'New Project' : 'New To-Do')}: ${e.dl ? `deadline ${fmtDate(e.dl)}` : ''}${e.st && (!e.dl || e.st < e.dl) ? `${e.dl ? ', ' : ''}starts ${fmtDate(e.st)}` : ''}${e.implicit ? `, starts ${fmtDate(e.a)} with “${tlShort(tlName(e.via), 40)}” (no start date of its own)` : ''}`);
   if (e.overdue) return `<button class="tl-od" data-tl-item data-tlid="${x.id}" style="left:2px" title="${tip}">${ic('chevL')}<span>${esc(fmtDate(e.dl, { weekday: false }))}</span></button>`;
   const label = (n, cls = '') => (tlWeekly(r) || opts.nolabel || !tlDateText(e) ? '' : n > last - 3 ? `<span class="tl-dt left ${cls}" style="right:calc(100% - ${tlAt(n)} + 2px)">${esc(tlDateText(e))}</span>` : `<span class="tl-dt ${cls}" style="left:${tlAt(n + 1)}">${esc(tlDateText(e))}</span>`);
   const bi = idx(e.b);
@@ -12564,7 +12725,7 @@ function tlItemMenu(id, anchor) {
   const isP = x.type === 'project', items = [{ header: x.title || (isP ? 'New Project' : 'New To-Do') }];
   items.push({ label: isP ? 'Open Project' : 'Open To-Do', icon: isP ? 'project' : 'move', fn: () => (isP ? navigate('project:' + id) : revealTodo(id)) });
   items.push({ label: x.deadline ? `Deadline: ${fmtDate(x.deadline)}…` : 'Deadline…', icon: 'flag', hint: 'D', fn: () => openWhen([id], anchor, 'deadline') });
-  items.push({ label: tlSched(x) ? `Starts ${fmtDate(tlSched(x))}…` : 'When…', icon: 'calendar', hint: 'S', fn: () => openWhen([id], anchor) });
+  items.push({ label: tlSched(x) ? `Starts ${fmtDate(tlSched(x))}…` : 'Start Date…', icon: 'calendar', fn: () => openWhen([id], anchor, 'start') });
   if (!isP) items.push({ label: x.status === 'open' ? 'Complete' : 'Mark as Not Done', icon: 'check', fn: () => toggleComplete([id]) });
   if (x.deadline) items.push({ sep: 1 }, { label: 'Remove Deadline', icon: 'x', fn: () => { commit('Remove Deadline', () => { x.deadline = null; touch(x); }); toast('Deadline removed', { undo: true }); } });
   openMenu(anchor, items);
@@ -12654,6 +12815,7 @@ function timelineExport(B, f) {
    it shows one (the Timeline button). */
 function toggleBoardTimeline() { const b = curBoard(); b.tl = !b.tl; saveBoard(); render(); }
 function boardTimelineRows(r) {
+  tlStarts = tlInnerStarts();
   const rows = [], seen = new Set();
   const live = (t) => liveTodo(t) && inLiveProject(t) && inFocus(t) && matchesTagFilter(t);
   const entries = (list) => list.map((t) => tlEntry(t, r)).filter(Boolean).sort(tlSort);
